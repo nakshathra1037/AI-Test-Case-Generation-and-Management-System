@@ -1,6 +1,6 @@
 # AI Test Case Generator (TCGMS)
 
-A comprehensive Test Case Generation Management System that uses AI to generate risk-based test cases for software applications.
+An AI-assisted Test Case Generation and Management System that uses the Groq API with the Llama 3 model to generate structured test cases from natural-language software requirements, along with rule-based risk assessment, test case management, status tracking, analytics, and CSV export.
 
 ## Features
 
