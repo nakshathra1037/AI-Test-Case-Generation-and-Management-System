@@ -1,11 +1,19 @@
-import React, { useState } from 'react';
-import { Send, Loader2, AlertTriangle, Shield, Download, Zap, Target, Brain } from 'lucide-react';
+import React, { useState, useRef } from 'react';
+import { Send, Loader2, AlertTriangle, Shield, Download, Zap, Target, Brain, FileText, Upload, X, AlertCircle } from 'lucide-react';
+import axios from 'axios';
 
 const Generate = ({ onGenerate, loading }) => {
   const [moduleName, setModuleName] = useState('');
   const [requirement, setRequirement] = useState('');
   const [riskInfo, setRiskInfo] = useState(null);
   const [generatedTestCases, setGeneratedTestCases] = useState(null);
+  const [isFallbackActive, setIsFallbackActive] = useState(false);
+
+  // File upload states and refs
+  const fileInputRef = useRef(null);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState(null);
+  const [uploadedFileName, setUploadedFileName] = useState('');
 
   // Comprehensive risk analysis
   const analyzeRisk = (text) => {
@@ -47,13 +55,75 @@ const Generate = ({ onGenerate, loading }) => {
     }
   };
 
+  const handleFileChange = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    setFileLoading(true);
+    setFileError(null);
+    setUploadedFileName(file.name);
+
+    const fileExtension = file.name.split('.').pop().toLowerCase();
+    
+    if (['txt', 'md', 'json'].includes(fileExtension)) {
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const text = event.target.result;
+        handleRequirementChange(text.substring(0, 2000));
+        setFileLoading(false);
+      };
+      reader.onerror = () => {
+        setFileError('Failed to read file locally.');
+        setFileLoading(false);
+      };
+      reader.readAsText(file);
+    } else if (['pdf', 'docx'].includes(fileExtension)) {
+      const formData = new FormData();
+      formData.append('document', file);
+
+      try {
+        const response = await axios.post('http://localhost:5002/api/testcases/parse-document', formData, {
+          headers: {
+            'Content-Type': 'multipart/form-data'
+          }
+        });
+        
+        const extractedText = response.data.text || '';
+        handleRequirementChange(extractedText.substring(0, 2000));
+      } catch (err) {
+        console.error('File parsing error:', err);
+        setFileError(err.response?.data?.error || 'Failed to extract text from document.');
+        setUploadedFileName('');
+      } finally {
+        setFileLoading(false);
+      }
+    } else {
+      setFileError('Unsupported file type. Please upload a .txt, .md, .json, .pdf, or .docx file.');
+      setUploadedFileName('');
+      setFileLoading(false);
+    }
+  };
+
+  const clearFile = () => {
+    setUploadedFileName('');
+    setFileError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!moduleName.trim() || !requirement.trim()) return;
     
     setGeneratedTestCases(null);
+    setIsFallbackActive(false);
+    
     const result = await onGenerate({ moduleName, functionalRequirement: requirement });
-    setGeneratedTestCases(result);
+    if (result) {
+      setGeneratedTestCases(result.testCases);
+      setIsFallbackActive(result.isFallback);
+    }
   };
 
   const getRiskColor = (level) => {
@@ -107,14 +177,61 @@ const Generate = ({ onGenerate, loading }) => {
                   />
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700 mb-1">Functional Requirement</label>
+                  <div className="flex justify-between items-center mb-1">
+                    <label className="block text-sm font-medium text-gray-700">Functional Requirement</label>
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center space-x-1"
+                      disabled={fileLoading || loading}
+                    >
+                      <Upload className="w-3.5 h-3.5 mr-1" />
+                      Insert Document
+                    </button>
+                  </div>
+                  <input
+                    type="file"
+                    ref={fileInputRef}
+                    onChange={handleFileChange}
+                    accept=".txt,.md,.json,.pdf,.docx"
+                    className="hidden"
+                  />
+                  
+                  {/* File Upload Status Banner */}
+                  {uploadedFileName && (
+                    <div className="mb-2 p-2 bg-indigo-50 border border-indigo-100 rounded-lg flex items-center justify-between text-xs text-indigo-800">
+                      <div className="flex items-center space-x-2">
+                        <FileText className="w-4 h-4 text-indigo-600 animate-pulse" />
+                        <span className="font-medium truncate max-w-[200px]" title={uploadedFileName}>
+                          {uploadedFileName}
+                        </span>
+                        {fileLoading && <Loader2 className="w-3 h-3 animate-spin text-indigo-600" />}
+                        {!fileLoading && <span className="text-green-600 font-semibold">(Extracted)</span>}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={clearFile}
+                        className="text-indigo-600 hover:text-indigo-800 p-0.5"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
+
+                  {fileError && (
+                    <div className="mb-2 p-2 bg-red-50 border border-red-100 rounded-lg flex items-center text-xs text-red-800">
+                      <AlertCircle className="w-4 h-4 mr-1 text-red-600 flex-shrink-0" />
+                      <span>{fileError}</span>
+                    </div>
+                  )}
+
                   <textarea 
                     className="w-full px-4 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all min-h-[150px]"
-                    placeholder="Describe the functional requirements in detail. Include security considerations, user workflows, edge cases, and business rules..."
+                    placeholder="Describe the functional requirements in detail, or click 'Insert Document' to import requirements from .txt, .md, .json, .pdf, or .docx files..."
                     value={requirement}
                     onChange={(e) => handleRequirementChange(e.target.value)}
                     required
-                    disabled={loading}
+                    disabled={loading || fileLoading}
                   />
                   <div className="mt-2 text-sm text-gray-500">
                     {requirement.length}/2000 characters
@@ -135,6 +252,21 @@ const Generate = ({ onGenerate, loading }) => {
                 </div>
               </form>
             </div>
+
+            {/* Fallback Notice Alert */}
+            {generatedTestCases && isFallbackActive && (
+              <div className="bg-orange-50 border border-orange-200 p-5 rounded-2xl flex items-start space-x-3 mb-6">
+                <AlertTriangle className="w-6 h-6 text-orange-600 flex-shrink-0 mt-0.5" />
+                <div>
+                  <h4 className="font-semibold text-orange-950 text-sm">Notice: Local Fallback Active</h4>
+                  <p className="text-xs text-orange-800 mt-1 leading-relaxed">
+                    The AI generation service is currently unavailable or misconfigured (invalid API Key). 
+                    To avoid interrupting your flow, test cases were generated locally using rule-based analysis. 
+                    Please set a valid <strong>GROQ_API_KEY</strong> in the backend <code>.env</code> file for full AI capabilities.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Generated Results */}
             {generatedTestCases && (

@@ -3,6 +3,9 @@ const router = express.Router();
 const TestCase = require('../models/TestCase');
 const Groq = require('groq-sdk');
 const Joi = require('joi');
+const multer = require('multer');
+const pdf = require('pdf-parse');
+const mammoth = require('mammoth');
 
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 
@@ -61,6 +64,56 @@ const calculateRiskLevel = (requirement) => {
   return 'Low';
 };
 
+// Local Fallback Test Case Generator
+const generateFallbackTestCases = (moduleName, functionalRequirement, riskLevel) => {
+  const cases = [];
+  const lowerReq = functionalRequirement.toLowerCase();
+  
+  // Positive Case
+  cases.push({
+    scenario: `Verify that the ${moduleName} module successfully executes standard workflows based on requirement: "${functionalRequirement.substring(0, 80).trim()}..."`,
+    expectedResult: `The system processes the request correctly, updates state/database, and returns the expected success screen or message.`
+  });
+
+  // Validation/Negative Case
+  cases.push({
+    scenario: `Verify that ${moduleName} rejects missing, empty, or blank mandatory inputs gracefully.`,
+    expectedResult: `Validation errors are displayed for each missing field, and the request is blocked from submission.`
+  });
+
+  // Security/Authorization or High Risk scenario
+  if (riskLevel === 'High' || lowerReq.includes('security') || lowerReq.includes('auth') || lowerReq.includes('login') || lowerReq.includes('payment') || lowerReq.includes('delete')) {
+    cases.push({
+      scenario: `Verify that ${moduleName} correctly enforces authorization and authentication controls (invalid/missing token, incorrect credentials).`,
+      expectedResult: `The transaction/operation is blocked, showing a clear 'Unauthorized' or 'Access Denied' message, and logged for auditing.`
+    });
+    cases.push({
+      scenario: `Verify that ${moduleName} handles database concurrency/integrity constraints or transaction failures.`,
+      expectedResult: `The database remains in a consistent state, rolling back partial operations if an error occurs.`
+    });
+  } else {
+    // Medium/Low Risk validation scenario
+    cases.push({
+      scenario: `Verify that ${moduleName} handles inputs exceeding standard length limits or boundary ranges.`,
+      expectedResult: `The inputs are truncated safely or rejected with a clear boundary-limit warning message without crashing.`
+    });
+  }
+
+  // Edge case/Sanitization
+  cases.push({
+    scenario: `Verify that input fields in ${moduleName} are sanitized against SQL injection, Cross-Site Scripting (XSS), and support special characters/Unicode.`,
+    expectedResult: `The inputs are saved and displayed safely. Script tags or query parameters are treated strictly as text data.`
+  });
+
+  return cases;
+};
+
+// Configure multer for memory storage uploads
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 } // 5MB limit
+});
+
 // @route POST /api/testcases/generate
 // @desc Generate test cases using Groq API
 router.post('/generate', async (req, res) => {
@@ -75,60 +128,77 @@ router.post('/generate', async (req, res) => {
     }
 
     const { moduleName, functionalRequirement } = value;
-
-    // Check if API key is configured
-    if (!process.env.GROQ_API_KEY) {
-      return res.status(500).json({ error: 'AI service not configured' });
-    }
-
     const riskLevel = calculateRiskLevel(functionalRequirement);
 
     let generatedCases = [];
-    try {
-      console.log('Starting Groq API call...');
-      console.log('- Module:', moduleName);
-      console.log('- Requirement:', functionalRequirement);
-      console.log('- Risk Level:', riskLevel);
-      
-      const prompt = `You are a strict JSON outputting AI that generates software test cases. 
+    let isFallback = false;
+
+    if (!process.env.GROQ_API_KEY) {
+      console.log('GROQ_API_KEY not configured. Using local fallback generator...');
+      generatedCases = generateFallbackTestCases(moduleName, functionalRequirement, riskLevel);
+      isFallback = true;
+    } else {
+      try {
+        console.log('Starting Groq API call...');
+        console.log('- Module:', moduleName);
+        console.log('- Requirement:', functionalRequirement);
+        console.log('- Risk Level:', riskLevel);
+        
+        const prompt = `You are a strict JSON outputting AI that generates software test cases. 
 Given the module: "${moduleName}" and requirement: "${functionalRequirement}", generate 3-5 test cases covering Positive, Negative, and Edge scenarios. 
 Output exactly a JSON array containing objects with the following keys:
 - "scenario" (a short description of the test scenario)
 - "expectedResult" (the expected outcome)
 Do not include any text outside the JSON array. Do not use markdown blocks.`;
 
-      console.log('Sending prompt to Groq API...');
-      
-      const chatCompletion = await groq.chat.completions.create({
-        messages: [{ role: 'user', content: prompt }],
-        model: 'llama-3.1-8b-instant',
-        temperature: 0.2,
-      });
+        const modelToUse = process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+        console.log(`Sending prompt to Groq API using model ${modelToUse}...`);
+        
+        let chatCompletion;
+        try {
+          chatCompletion = await groq.chat.completions.create({
+            messages: [{ role: 'user', content: prompt }],
+            model: modelToUse,
+            temperature: 0.2,
+          });
+        } catch (primaryModelErr) {
+          console.warn(`Primary model ${modelToUse} failed (${primaryModelErr.message}). Trying backup model openai/gpt-oss-20b...`);
+          chatCompletion = await groq.chat.completions.create({
+            messages: [{ role: 'user', content: prompt }],
+            model: 'openai/gpt-oss-20b',
+            temperature: 0.2,
+          });
+        }
 
-      const aiResponse = chatCompletion.choices[0]?.message?.content || '[]';
-      console.log('Raw AI Response:', aiResponse);
-      
-      // Clean up potential markdown formatting if LLM failed to follow strict instructions
-      const cleanedResponse = aiResponse.replace(/```json/g, '').replace(/```/g, '').trim();
-      console.log('Cleaned Response:', cleanedResponse);
-      
-      generatedCases = JSON.parse(cleanedResponse);
-      console.log('Parsed Test Cases:', generatedCases);
-      
-      // Validate the generated structure
-      if (!Array.isArray(generatedCases) || generatedCases.length === 0) {
-        throw new Error('Invalid response format from AI service');
+        const aiResponse = chatCompletion.choices[0]?.message?.content || '[]';
+        console.log('Raw AI Response:', aiResponse);
+        
+        // Clean up potential markdown formatting or conversational wrappers
+        let cleanedResponse = aiResponse.replace(/```json/gi, '').replace(/```/g, '').trim();
+        const arrayStart = cleanedResponse.indexOf('[');
+        const arrayEnd = cleanedResponse.lastIndexOf(']');
+        if (arrayStart !== -1 && arrayEnd !== -1 && arrayEnd > arrayStart) {
+          cleanedResponse = cleanedResponse.substring(arrayStart, arrayEnd + 1);
+        }
+        console.log('Cleaned Response:', cleanedResponse);
+        
+        generatedCases = JSON.parse(cleanedResponse);
+        console.log('Parsed Test Cases:', generatedCases);
+        
+        // Validate the generated structure
+        if (!Array.isArray(generatedCases) || generatedCases.length === 0) {
+          throw new Error('Invalid response format from AI service');
+        }
+      } catch (apiError) {
+        console.error('Groq API Error Details:', {
+          message: apiError.message,
+          stack: apiError.stack,
+          name: apiError.name
+        });
+        console.log('Using local fallback generator...');
+        generatedCases = generateFallbackTestCases(moduleName, functionalRequirement, riskLevel);
+        isFallback = true;
       }
-    } catch (apiError) {
-      console.error('Groq API Error Details:', {
-        message: apiError.message,
-        stack: apiError.stack,
-        name: apiError.name
-      });
-      return res.status(500).json({ 
-        error: 'Failed to generate test cases. Please check the server logs for details.',
-        details: apiError.message 
-      });
     }
 
     const savedCases = [];
@@ -158,12 +228,73 @@ Do not include any text outside the JSON array. Do not use markdown blocks.`;
     }
 
     res.status(201).json({ 
-      message: `${savedCases.length} test cases generated successfully`, 
-      data: savedCases 
+      message: `${savedCases.length} test cases generated successfully` + (isFallback ? ' (using local fallback)' : ''), 
+      data: savedCases,
+      isFallback
     });
   } catch (err) {
     console.error('Generate test cases error:', err);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// @route POST /api/testcases/parse-document
+// @desc Parse functional requirements from document upload
+router.post('/parse-document', upload.single('document'), async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    const { originalname, buffer, mimetype } = req.file;
+    let extractedText = '';
+
+    console.log(`Parsing uploaded file: ${originalname} (${mimetype})`);
+
+    // Check file type
+    if (mimetype === 'text/plain' || mimetype === 'text/markdown' || originalname.endsWith('.txt') || originalname.endsWith('.md')) {
+      extractedText = buffer.toString('utf8');
+    } else if (mimetype === 'application/json' || originalname.endsWith('.json')) {
+      try {
+        const jsonContent = JSON.parse(buffer.toString('utf8'));
+        extractedText = typeof jsonContent === 'string' ? jsonContent : JSON.stringify(jsonContent, null, 2);
+      } catch (err) {
+        extractedText = buffer.toString('utf8');
+      }
+    } else if (mimetype === 'application/pdf' || originalname.endsWith('.pdf')) {
+      try {
+        const pdfData = await pdf(buffer);
+        extractedText = pdfData.text;
+      } catch (pdfError) {
+        console.error('PDF parsing error:', pdfError);
+        return res.status(422).json({ error: 'Failed to parse PDF document. Ensure it is not password-protected or corrupted.' });
+      }
+    } else if (
+      mimetype === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || 
+      originalname.endsWith('.docx')
+    ) {
+      try {
+        const docxResult = await mammoth.extractRawText({ buffer });
+        extractedText = docxResult.value;
+      } catch (docxError) {
+        console.error('Word parsing error:', docxError);
+        return res.status(422).json({ error: 'Failed to parse Word document.' });
+      }
+    } else {
+      return res.status(400).json({ error: 'Unsupported file type. Please upload a .txt, .md, .json, .pdf, or .docx file.' });
+    }
+
+    // Clean up carriage returns and duplicate newlines
+    extractedText = extractedText.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+
+    if (!extractedText) {
+      return res.status(422).json({ error: 'The uploaded file contains no readable text content.' });
+    }
+
+    res.json({ text: extractedText });
+  } catch (err) {
+    console.error('Document parsing server error:', err);
+    res.status(500).json({ error: 'Internal server error during document parsing' });
   }
 });
 

@@ -55,8 +55,11 @@ function App() {
       await fetchTestCases();
       await fetchAnalytics();
       
-      // Return generated test cases for display
-      return response.data.data;
+      // Return both test cases and fallback flag
+      return {
+        testCases: response.data.data,
+        isFallback: response.data.isFallback
+      };
     } catch (err) {
       console.error('Generation error:', err);
       setError(err.response?.data?.error || 'Failed to generate test cases');
