@@ -4,9 +4,10 @@ import { exportToCsv } from '../utils/exportCsv';
 
 const TestCases = ({ testCases, onStatusUpdate, onDelete, onDeleteAll, onRefresh, loading }) => {
   const [updatingId, setUpdatingId] = useState(null);
+  const [deletingId, setDeletingId] = useState(null);
+  const [isDeletingAll, setIsDeletingAll] = useState(false);
   const [filter, setFilter] = useState('all'); // all, passed, failed, not_executed
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState(null);
 
   const handleStatusChange = async (id, newStatus) => {
     setUpdatingId(id);
@@ -20,19 +21,27 @@ const TestCases = ({ testCases, onStatusUpdate, onDelete, onDeleteAll, onRefresh
   };
 
   const handleDelete = async (id) => {
+    if (!id || deletingId) return;
+    setDeletingId(id);
     try {
       await onDelete(id);
     } catch (error) {
       console.error('Failed to delete test case:', error);
+    } finally {
+      setDeletingId(null);
     }
   };
 
   const handleDeleteAll = async () => {
+    if (isDeletingAll) return;
+    setIsDeletingAll(true);
     try {
       await onDeleteAll();
       setShowDeleteConfirm(false);
     } catch (error) {
       console.error('Failed to delete all test cases:', error);
+    } finally {
+      setIsDeletingAll(false);
     }
   };
 
@@ -178,7 +187,8 @@ const TestCases = ({ testCases, onStatusUpdate, onDelete, onDeleteAll, onRefresh
               {testCases.length > 0 && (
                 <button
                   onClick={() => setShowDeleteConfirm(true)}
-                  className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-50"
+                  disabled={isDeletingAll || loading}
+                  className="inline-flex items-center px-4 py-2 text-sm font-medium text-red-700 bg-white border border-red-300 rounded-lg hover:bg-red-50 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Trash2 className="w-4 h-4 mr-2" />
                   Delete All
@@ -249,11 +259,16 @@ const TestCases = ({ testCases, onStatusUpdate, onDelete, onDeleteAll, onRefresh
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap text-sm">
                         <button
-                          onClick={() => handleDelete(testCase._id)}
-                          className="text-red-600 hover:text-red-800 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 rounded"
+                          onClick={() => handleDelete(testCase._id || testCase.testCaseId || testCase.id)}
+                          disabled={deletingId === (testCase._id || testCase.testCaseId || testCase.id) || loading}
+                          className="text-red-600 hover:text-red-800 disabled:opacity-40 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 rounded p-1 transition-colors"
                           title="Delete test case"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          {deletingId === (testCase._id || testCase.testCaseId || testCase.id) ? (
+                            <span className="inline-block w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
+                          )}
                         </button>
                       </td>
                     </tr>
@@ -305,15 +320,20 @@ const TestCases = ({ testCases, onStatusUpdate, onDelete, onDeleteAll, onRefresh
                 <div className="flex items-center justify-center space-x-4 mt-4">
                   <button
                     onClick={() => setShowDeleteConfirm(false)}
-                    className="px-4 py-2 bg-gray-300 text-gray-800 text-base font-medium rounded-lg shadow-sm hover:bg-gray-400 focus:outline-none focus:ring-2 focus:ring-gray-300"
+                    disabled={isDeletingAll}
+                    className="px-4 py-2 bg-gray-300 text-gray-800 text-base font-medium rounded-lg shadow-sm hover:bg-gray-400 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-gray-300"
                   >
                     Cancel
                   </button>
                   <button
                     onClick={handleDeleteAll}
-                    className="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-lg shadow-sm hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-300"
+                    disabled={isDeletingAll}
+                    className="px-4 py-2 bg-red-600 text-white text-base font-medium rounded-lg shadow-sm hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-red-300 inline-flex items-center"
                   >
-                    Delete All
+                    {isDeletingAll && (
+                      <span className="inline-block w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    )}
+                    {isDeletingAll ? 'Deleting...' : 'Delete All'}
                   </button>
                 </div>
               </div>

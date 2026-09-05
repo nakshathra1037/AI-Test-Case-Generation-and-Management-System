@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const mongoose = require('mongoose');
 const TestCase = require('../models/TestCase');
 const Groq = require('groq-sdk');
 const Joi = require('joi');
@@ -324,17 +325,24 @@ router.put('/:id', async (req, res) => {
     }
 
     const { status } = value;
+    const { id } = req.params;
 
-    // Validate MongoDB ObjectId
-    if (!req.params.id.match(/^[0-9a-fA-F]{24}$/)) {
-      return res.status(400).json({ error: 'Invalid test case ID format' });
+    let testCase = null;
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      testCase = await TestCase.findByIdAndUpdate(
+        id,
+        { status },
+        { new: true, runValidators: true }
+      );
     }
 
-    const testCase = await TestCase.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true, runValidators: true }
-    );
+    if (!testCase) {
+      testCase = await TestCase.findOneAndUpdate(
+        { testCaseId: id },
+        { status },
+        { new: true, runValidators: true }
+      );
+    }
 
     if (!testCase) {
       return res.status(404).json({ error: 'Test case not found' });
@@ -373,31 +381,6 @@ router.get('/analytics/dashboard', async (req, res) => {
   }
 });
 
-// @route DELETE /api/testcases/:id
-// @desc Delete a test case
-router.delete('/:id', async (req, res) => {
-  try {
-    // Validate MongoDB ObjectId
-    if (!req.params.id.match(/^[0-9a-fA-F]{24}$/)) {
-      return res.status(400).json({ error: 'Invalid test case ID format' });
-    }
-
-    const testCase = await TestCase.findByIdAndDelete(req.params.id);
-
-    if (!testCase) {
-      return res.status(404).json({ error: 'Test case not found' });
-    }
-
-    res.json({ 
-      message: 'Test case deleted successfully',
-      data: testCase 
-    });
-  } catch (err) {
-    console.error('Delete test case error:', err);
-    res.status(500).json({ error: 'Internal server error' });
-  }
-});
-
 // @route DELETE /api/testcases
 // @desc Delete all test cases (for cleanup)
 router.delete('/', async (req, res) => {
@@ -410,6 +393,35 @@ router.delete('/', async (req, res) => {
     });
   } catch (err) {
     console.error('Delete all test cases error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// @route DELETE /api/testcases/:id
+// @desc Delete a test case
+router.delete('/:id', async (req, res) => {
+  try {
+    const { id } = req.params;
+    let testCase = null;
+
+    if (mongoose.Types.ObjectId.isValid(id)) {
+      testCase = await TestCase.findByIdAndDelete(id);
+    }
+
+    if (!testCase) {
+      testCase = await TestCase.findOneAndDelete({ testCaseId: id });
+    }
+
+    if (!testCase) {
+      return res.status(404).json({ error: 'Test case not found' });
+    }
+
+    res.json({ 
+      message: 'Test case deleted successfully',
+      data: testCase 
+    });
+  } catch (err) {
+    console.error('Delete test case error:', err);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

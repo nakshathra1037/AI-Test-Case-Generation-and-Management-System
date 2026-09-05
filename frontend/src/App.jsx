@@ -7,7 +7,7 @@ import TestCases from './pages/TestCases';
 import Generate from './pages/Generate';
 import { AlertCircle } from 'lucide-react';
 
-const API_BASE_URL = 'http://localhost:5002/api';
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:5002/api';
 
 function App() {
   const [testCases, setTestCases] = useState([]);
@@ -22,7 +22,8 @@ function App() {
       setTestCases(response.data.data);
     } catch (err) {
       console.error('Failed to fetch test cases:', err);
-      setError('Failed to load test cases');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to load test cases';
+      setError(errMsg);
     }
   };
 
@@ -76,7 +77,8 @@ function App() {
       await fetchAnalytics();
     } catch (err) {
       console.error('Status update error:', err);
-      setError('Failed to update test case status');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to update test case status';
+      setError(errMsg);
       throw err;
     }
   };
@@ -89,7 +91,9 @@ function App() {
       setSuccess('Test case deleted successfully!');
     } catch (err) {
       console.error('Delete error:', err);
-      setError('Failed to delete test case');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to delete test case';
+      setError(errMsg);
+      throw err;
     }
   };
 
@@ -101,7 +105,9 @@ function App() {
       setSuccess('All test cases deleted successfully!');
     } catch (err) {
       console.error('Delete all error:', err);
-      setError('Failed to delete all test cases');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to delete all test cases';
+      setError(errMsg);
+      throw err;
     }
   };
 
@@ -112,7 +118,8 @@ function App() {
       await Promise.all([fetchTestCases(), fetchAnalytics()]);
       setSuccess('Data refreshed successfully!');
     } catch (err) {
-      setError('Failed to refresh data');
+      const errMsg = err.response?.data?.error || err.message || 'Failed to refresh data';
+      setError(errMsg);
     } finally {
       setLoading(false);
     }
